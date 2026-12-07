@@ -21,6 +21,9 @@ from yh_mods_manager_sdk import (
     Mod,
     ModIssueStatus,
     GameMetadata,
+    IssueReport,
+    AnalysisInput,
+    TaskContext,
 )
 
 if TYPE_CHECKING:
@@ -55,22 +58,8 @@ class TestPlugin(FeaturePlugin):
         self._mod_manager = None
         super().on_shutdown()
 
-    def static_error_check(self, mods: List[Mod], game_metadata: GameMetadata) -> None:
-        """静态错误检测：为所有Mod添加一个静态错误标记"""
-        for mod in mods:
-            mod.add_issue(ModIssueStatus.CUSTOM_STATIC_ERROR)
-
-    def dynamic_error_check(self, mods: List[Mod], game_metadata: GameMetadata,
-                            manager_collection: "ManagerCollectionProtocol") -> None:
-        """动态错误检测：为所有已启用Mod添加一个动态错误标记"""
-        enabled_ids = set()
-        if self._mod_manager:
-            for mod in self._mod_manager.get_enabled_mods():
-                enabled_ids.add(mod.id)
-
-        for mod in mods:
-            if mod.id in enabled_ids:
-                mod.add_issue(ModIssueStatus.CUSTOM_DYNAMIC_WARNING)
+    def create_background_analyzer(self):
+        return _TestAnalyzer()
 
     def custom_topological_sort(self, mods: List[Mod],
                                 manager_collection: "ManagerCollectionProtocol") -> list[Mod] | None:
@@ -134,3 +123,13 @@ class TestPlugin(FeaturePlugin):
             "success": True,
             "message": f"已禁用 {disabled_count} 个Mod"
         }
+
+
+class _TestAnalyzer:
+    def analyze_static(self, data: AnalysisInput, task: TaskContext) -> tuple[IssueReport, ...]:
+        return tuple(IssueReport(mod.id, ModIssueStatus.CUSTOM_STATIC_ERROR)
+                     for mod in data.base.mods if not task.is_cancelled())
+
+    def analyze_dynamic(self, data: AnalysisInput, task: TaskContext) -> tuple[IssueReport, ...]:
+        return tuple(IssueReport(mod_id, ModIssueStatus.CUSTOM_DYNAMIC_WARNING)
+                     for mod_id in data.enabled_order if not task.is_cancelled())

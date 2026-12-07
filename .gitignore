@@ -6,6 +6,7 @@
 /.vscode/
 
 /SDK/
+/tests/
 
 /plugins/game/
 /plugins/feature/

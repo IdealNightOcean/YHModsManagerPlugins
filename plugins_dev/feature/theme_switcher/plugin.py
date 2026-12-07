@@ -58,7 +58,7 @@ class ThemeSwitcherPlugin(FeaturePlugin):
         return [
             PluginMenuItem(
                 id="theme_switcher_toggle",
-                label="切换主题",
+                label=self.tr("plugin.theme_switcher.toggle_theme"),
                 action_id="toggle_theme",
                 shortcut="Ctrl+T",
                 enabled=True,
@@ -68,8 +68,8 @@ class ThemeSwitcherPlugin(FeaturePlugin):
 
     @staticmethod
     def get_subscribed_events() -> List[PluginEventType]:
-        """订阅选择变化事件"""
-        return [PluginEventType.MOD_SELECTION_CHANGED]
+        """订阅选择变化和游戏切换事件。"""
+        return [PluginEventType.MOD_SELECTION_CHANGED, PluginEventType.GAME_CHANGED]
 
     def on_initialize(self, manager_collection: "ManagerCollectionProtocol") -> Tuple[bool, str]:
         """初始化插件"""
@@ -108,6 +108,8 @@ class ThemeSwitcherPlugin(FeaturePlugin):
         """处理事件"""
         if event.event_type == PluginEventType.MOD_SELECTION_CHANGED:
             self._on_selection_changed(event)
+        elif event.event_type == PluginEventType.GAME_CHANGED:
+            self._clear_highlight()
 
     def _on_selection_changed(self, event: PluginEvent) -> None:
         """处理选择变化事件"""
@@ -186,7 +188,7 @@ class ThemeSwitcherPlugin(FeaturePlugin):
             background_color=highlight_bg,
             border_color=highlight_border,
             priority=10,
-            description="选中Mod的相对位置高亮"
+            description=self.tr("plugin.theme_switcher.highlight_description")
         )
 
         self.notify_highlight_changed()
@@ -202,19 +204,19 @@ class ThemeSwitcherPlugin(FeaturePlugin):
     def _toggle_theme(self) -> PluginResult:
         """切换主题"""
         if not self._theme_manager:
-            return PluginResult.error("主题管理器未初始化")
+            return PluginResult.error(self.tr("plugin.theme_switcher.theme_manager_not_initialized"))
 
         available_themes = self._theme_manager.get_theme_list()
 
         target_theme = self.LIGHT_THEME_ID
-        message = "已切换到浅色主题"
+        message = self.tr("plugin.theme_switcher.switched_to_light")
 
         if not self._is_dark_mode:
             if self.DARK_THEME_ID in available_themes:
                 target_theme = self.DARK_THEME_ID
-                message = "已切换到深色主题"
+                message = self.tr("plugin.theme_switcher.switched_to_dark")
             else:
-                return PluginResult.error("深色主题不可用")
+                return PluginResult.error(self.tr("plugin.theme_switcher.dark_theme_unavailable"))
 
         success = self._theme_manager.load_theme(target_theme)
 
@@ -224,8 +226,4 @@ class ThemeSwitcherPlugin(FeaturePlugin):
 
             return PluginResult.ok(message)
         else:
-            return PluginResult.error(f"切换主题失败: {target_theme}")
-
-    def on_game_changed(self, game_id: str) -> None:
-        """游戏切换时的回调"""
-        self._clear_highlight()
+            return PluginResult.error(self.tr("plugin.theme_switcher.theme_switch_failed", target_theme))

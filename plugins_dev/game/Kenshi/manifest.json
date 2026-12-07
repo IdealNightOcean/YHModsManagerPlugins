@@ -1,6 +1,7 @@
 {
   "plugin_id": "Kenshi",
-  "plugin_version": "1.0.0",
+  "plugin_version": "2.0.0",
+  "sdk_major": 2,
   "entry_point": "adapter",
   "game_info": {
     "steam_app_id": "233860",

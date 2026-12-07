@@ -31,6 +31,7 @@
 | **骑马与砍杀II：霸主 (单机)**<br>Mount & Blade II: Bannerlord | 261550 | 自动检测游戏路径、解析 SubModule.xml 元数据、单机/联机分离管理 |
 | **环世界**<br>RimWorld | 294100 | 自动检测游戏路径、解析 About.xml 元数据、**存档 Mod 配置导入** |
 | **剑士**<br>Kenshi | 233860 | 自动检测游戏路径、解析 Mod 元数据（基础功能） |
+| **群星**<br>Stellaris | 281990 | 本地和创意工坊模组、加载顺序、按类别管理官方 DLC 开关 |
 
 ### 功能插件示例
 
@@ -54,10 +55,12 @@ YHModsManagerPlugins/
 │   │   └── theme_switcher/
 │   └── game/                     # 游戏插件源码
 │       ├── AmazingCultivationSimulator/
+│       ├── Bannerlord/           # 两种模式共用的源码
 │       ├── Bannerlord_Multiplayer/
 │       ├── Bannerlord_Singleplayer/
 │       ├── Kenshi/
-│       └── Rimworld/
+│       ├── Rimworld/
+│       └── Stellaris/
 └── pack_plugins.py               # 插件打包脚本
 ```
 

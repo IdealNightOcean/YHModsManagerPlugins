@@ -1,6 +1,7 @@
 {
   "plugin_id": "Rimworld",
-  "plugin_version": "1.1.0",
+  "plugin_version": "2.0.1",
+  "sdk_major": 2,
   "entry_point": "adapter",
   "game_info": {
     "steam_app_id": "294100",
@@ -44,17 +45,17 @@
       "windows": {
         "local_mods": "Mods",
         "game_core": "Data/Core",
-        "game_core_metadata_file": "Data/Core/About.xml"
+        "game_core_metadata_file": "Data/Core/About/About.xml"
       },
       "linux": {
         "mods": "Mods",
         "game_core": "Data/Core",
-        "game_core_metadata_file": "Data/Core/About.xml"
+        "game_core_metadata_file": "Data/Core/About/About.xml"
       },
       "macos": {
         "local_mods": "Mods",
         "game_core": "Data/Core",
-        "game_core_metadata_file": "Data/Core/About.xml"
+        "game_core_metadata_file": "Data/Core/About/About.xml"
       }
     },
     "config_dir_paths": {

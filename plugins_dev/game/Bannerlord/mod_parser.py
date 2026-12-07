@@ -5,6 +5,8 @@ from xml.etree import ElementTree as ET
 
 from yh_mods_manager_sdk import ModParserBase, PluginConfig, GamePaths, ModType, Mod, ModIDUtils, ModIssueStatus
 
+from yh_mods_manager_sdk import ModSource
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +38,7 @@ class BannerlordModParser(ModParserBase):
         return ModType.LOCAL
 
     def _parse_mod(self, mod_path: str, mod_type: ModType = ModType.LOCAL,
-                   workshop_id: Optional[str] = None) -> Optional[Mod]:
+                   source: Optional[ModSource] = None) -> Optional[Mod]:
         submodule_path = os.path.join(mod_path, self.MOD_METADATA_FILE)
 
         if not os.path.exists(submodule_path):
@@ -62,7 +64,11 @@ class BannerlordModParser(ModParserBase):
                 version = f"v{version}"
 
             mod_type = self._determine_mod_type(original_id, mod_type)
-            mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+            if mod_type in (ModType.CORE, ModType.DLC):
+                source = ModSource("builtin", "game")
+            elif source and source.type == "workshop":
+                mod_type = ModType.WORKSHOP
+            mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
 
             depended_modules = BannerlordModParser._parse_module_list(root, "DependedModules")
             load_before = BannerlordModParser._parse_module_list(root, "ModulesToLoadAfterThis")
@@ -71,7 +77,7 @@ class BannerlordModParser(ModParserBase):
 
             author = BannerlordModParser._get_xml_value(root, "Author", "Unknown")
             authors = [author] if author else ["Unknown"]
-            game_version = BannerlordModParser._get_xml_value(root, "GameVersion", "")
+            game_version = BannerlordModParser._get_xml_value(root, "GameVersion").strip()
             supported_versions = [game_version] if game_version else []
 
             mod = Mod(
@@ -83,25 +89,21 @@ class BannerlordModParser(ModParserBase):
                 authors=authors,
                 path=mod_path,
                 mod_type=mod_type,
-                workshop_id=workshop_id,
+                source=source or ModSource(),
                 depended_modules=depended_modules,
                 load_before=load_before,
                 load_after=load_after,
                 incompatible_modules=incompatible_modules
             )
 
-            if game_version and not self._is_version_compatible(game_version):
-                mod.add_issue(ModIssueStatus.VERSION_MISMATCH)
-                mod.set_issue_details(ModIssueStatus.VERSION_MISMATCH, [f"Game version: {game_version}"])
-
             return mod
 
         except ET.ParseError as e:
             logger.error(f"XML parse error: {mod_path} - {str(e)}")
-            return BannerlordModParser._create_error_mod(mod_path, mod_type, workshop_id, f"XML parse error: {str(e)}")
+            return BannerlordModParser._create_error_mod(mod_path, mod_type, source, f"XML parse error: {str(e)}")
         except Exception as e:
             logger.error(f"Parse error: {mod_path} - {str(e)}")
-            return BannerlordModParser._create_error_mod(mod_path, mod_type, workshop_id, f"Parse error: {str(e)}")
+            return BannerlordModParser._create_error_mod(mod_path, mod_type, source, f"Parse error: {str(e)}")
 
     @staticmethod
     def _is_mod_need_parse(root: ET.Element, mod_id: str, multiplayer: bool) -> bool:
@@ -134,31 +136,20 @@ class BannerlordModParser(ModParserBase):
 
     @staticmethod
     def _create_error_mod(mod_path: str, mod_type: ModType,
-                          workshop_id: Optional[str], error_msg: str) -> Mod:
+                          source: Optional[ModSource], error_msg: str) -> Mod:
         original_id = os.path.basename(mod_path)
-        mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+        mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
         mod = Mod(
             id=mod_id,
             original_id=original_id,
             name=original_id,
             path=mod_path,
             mod_type=mod_type,
-            workshop_id=workshop_id
+            source=source or ModSource()
         )
         mod.add_issue(ModIssueStatus.INCOMPLETE)
         mod.set_issue_details(ModIssueStatus.INCOMPLETE, [error_msg])
         return mod
-
-    def _is_version_compatible(self, mod_game_version: str) -> bool:
-        if not mod_game_version or not self.game_version:
-            return True
-        mod_game_version = mod_game_version.strip()
-        supported_parts = self.game_version.split('.')
-        mod_parts = mod_game_version.split('.')
-        if len(mod_parts) >= 2 and len(supported_parts) >= 2:
-            if mod_parts[0] == supported_parts[0] and mod_parts[1] == supported_parts[1]:
-                return True
-        return False
 
     @staticmethod
     def _get_xml_value(root: ET.Element, tag_name: str, default: str = "") -> str:

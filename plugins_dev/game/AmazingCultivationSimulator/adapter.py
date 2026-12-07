@@ -5,12 +5,16 @@
 使用SDK开发，无需主程序源码
 """
 
+import csv
 import logging
 import os
-from typing import Optional, List, Tuple, Dict, Any
+import subprocess
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .detector import ACSDetector
 from .mod_parser import ACSModParser
+from .game_config import write_config
 from yh_mods_manager_sdk import (
     Mod,
     GameMetadata,
@@ -20,7 +24,9 @@ from yh_mods_manager_sdk import (
     GamePaths,
     I18nProtocol,
     PlatformUtils,
-    ManagerCollectionProtocol
+    ManagerCollectionProtocol,
+    PluginMenuItem,
+    PluginResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,6 +121,91 @@ class ACSAdapter(GameAdapter):
     def on_startup_complete(self, context: Dict[str, Any]) -> None:
         pass
 
+    @staticmethod
+    def get_menu_items() -> List[PluginMenuItem]:
+        return [PluginMenuItem(id="acs_apply_order", label="应用 Mod 排序到游戏")]
+
+    def on_menu_action(self, action_id: str, manager_collection: ManagerCollectionProtocol):
+        if action_id != "acs_apply_order":
+            return None
+        success, error = self.write_mod_order(manager_collection)
+        if not success:
+            return PluginResult.error(error)
+        return PluginResult.ok("Mod 排序和启用状态已应用到游戏。")
+
+    @staticmethod
+    def get_mod_order_file_path(manager_collection: ManagerCollectionProtocol) -> Optional[str]:
+        config_manager = manager_collection.get_config_manager()
+        if not config_manager:
+            return None
+        configured = config_manager.get_config_dir_path()
+        if configured:
+            candidate = Path(configured)
+            if candidate.is_dir():
+                candidate /= "GlobalData.gsave"
+            if candidate.is_file():
+                return str(candidate)
+        game_dir = config_manager.get_game_dir_path()
+        if game_dir:
+            return str(Path(game_dir) / "saves" / "GlobalData.gsave")
+        return None
+
+    def write_mod_order(self, manager_collection: ManagerCollectionProtocol,
+                        config_dir_path: Optional[str] = None) -> Tuple[bool, str]:
+        if config_dir_path:
+            path = Path(config_dir_path)
+            if path.is_dir():
+                path /= "GlobalData.gsave"
+        else:
+            selected = self.get_mod_order_file_path(manager_collection)
+            if not selected:
+                return False, "请先配置了不起的修仙模拟器的游戏目录。"
+            path = Path(selected)
+        if not path.is_file():
+            return False, f"未找到游戏配置：{path}。请先启动一次游戏并保存 Mod 设置，然后退出游戏。"
+        mod_manager = manager_collection.get_mod_manager()
+        if not mod_manager:
+            return False, "Mod 管理器不可用。"
+        try:
+            self._check_game_closed()
+            enabled_mods = mod_manager.get_enabled_mods()
+            # These accessors exist in both the SDK and released host versions;
+            # some hosts expose the full list only through an all_mods property.
+            all_mods = enabled_mods + mod_manager.get_disabled_mods()
+            write_config(path, enabled_mods, all_mods)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+            logger.warning("Failed to apply ACS mod order: %s", error)
+            return False, f"无法应用 Mod 排序，原游戏配置未被覆盖：{error}"
+        return True, ""
+
+    @staticmethod
+    def _check_game_closed():
+        # The game caches global data and would overwrite external edits on exit.
+        names = {"acs.exe", "amazing cultivation simulator.exe"}
+        if os.name == "nt":
+            result = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
+                                    capture_output=True, check=True, timeout=10,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+            rows = csv.reader(result.stdout.decode("utf-8", errors="replace").splitlines())
+            running = any(row and row[0].casefold() in names for row in rows)
+        else:
+            # Proton/Wine exposes the Windows executable in /proc/PID/cmdline.
+            running = False
+            for process in Path("/proc").glob("[0-9]*/cmdline"):
+                try:
+                    args = process.read_bytes().decode("utf-8", errors="replace").split("\0")
+                except OSError:
+                    continue
+                if any(arg.replace("\\", "/").rsplit("/", 1)[-1].casefold() in names for arg in args):
+                    running = True
+                    break
+        if running:
+            raise ValueError("请先完全退出了不起的修仙模拟器，再应用 Mod 排序")
+
+    def save_mod_order(self, manager_collection: ManagerCollectionProtocol,
+                       config_dir_path: Optional[str] = None) -> Tuple[bool, str]:
+        return self.write_mod_order(manager_collection, config_dir_path)
+
     def get_launch_executable(self, game_dir_path: str) -> Optional[str]:
         for exe_name in self._get_executable_paths():
             exe_path = os.path.join(game_dir_path, exe_name)
@@ -135,9 +226,19 @@ class ACSAdapter(GameAdapter):
         if not exe_path or not os.path.exists(exe_path):
             return False, "ACS executable not found"
 
-        result = PlatformUtils.launch_executable(exe_path, working_dir=game_dir_path)
-        return result.success, result.message
+        return self._launch_with_order(
+            manager_collection, lambda: PlatformUtils.launch_executable(exe_path, working_dir=game_dir_path)
+        )
 
     def launch_game_steam(self, manager_collection: "ManagerCollectionProtocol") -> Tuple[bool, str]:
-        result = PlatformUtils.launch_steam_url(self.game_steam_app_id)
+        return self._launch_with_order(
+            manager_collection, lambda: PlatformUtils.launch_steam_url(self.game_steam_app_id)
+        )
+
+    def _launch_with_order(self, manager_collection: ManagerCollectionProtocol,
+                           launch: Callable[[], PluginResult]) -> Tuple[bool, str]:
+        success, error = self.write_mod_order(manager_collection)
+        if not success:
+            return False, error
+        result = launch()
         return result.success, result.message

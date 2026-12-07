@@ -31,6 +31,7 @@ Game plugins are responsible for parsing specific game Mod metadata and managing
 | **Mount & Blade II: Bannerlord (Singleplayer)** | 261550 | Auto-detect game path, parse SubModule.xml metadata, separate singleplayer/multiplayer management |
 | **RimWorld** | 294100 | Auto-detect game path, parse About.xml metadata, **Save Mod configuration import** |
 | **Kenshi** | 233860 | Auto-detect game path, parse Mod metadata (basic functionality) |
+| **Stellaris** | 281990 | Local and Workshop mods, load order, official DLC toggles |
 
 ### Feature Plugin Examples
 
@@ -54,10 +55,12 @@ YHModsManagerPlugins/
 │   │   └── theme_switcher/
 │   └── game/                     # Game plugin source code
 │       ├── AmazingCultivationSimulator/
+│       ├── Bannerlord/           # Shared source for both modes
 │       ├── Bannerlord_Multiplayer/
 │       ├── Bannerlord_Singleplayer/
 │       ├── Kenshi/
-│       └── Rimworld/
+│       ├── Rimworld/
+│       └── Stellaris/
 └── pack_plugins.py               # Plugin packaging script
 ```
 

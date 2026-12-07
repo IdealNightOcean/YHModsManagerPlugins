@@ -10,13 +10,14 @@ Bannerlord游戏适配器
 import logging
 import os
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional, List, Tuple, Dict, Any
 
 from .detector import BannerlordDetector
 from .mod_parser import BannerlordModParser
 from yh_mods_manager_sdk import (
     Mod,
-    ModIssueStatus,
     GameMetadata,
     ModMetadata,
     GameAdapter,
@@ -147,28 +148,11 @@ class BannerlordAdapter(GameAdapter):
     def on_startup_complete(self, context: Dict[str, Any]) -> None:
         pass
 
-    def static_error_check(self, mods: List[Mod], game_metadata: GameMetadata) -> None:
-        game_version = game_metadata.game_version
-
-        for mod in mods:
-            if mod.supported_versions and game_version:
-                for supported in mod.supported_versions:
-                    if not self._check_version_compatibility(supported, game_version):
-                        mod.add_issue(ModIssueStatus.VERSION_MISMATCH)
-                        break
-
-    @staticmethod
-    def _check_version_compatibility(mod_version: str, game_version: str) -> bool:
-        if not mod_version or not game_version:
-            return True
-
-        mod_parts = mod_version.split('.')
-        game_parts = game_version.split('.')
-
-        if len(mod_parts) >= 2 and len(game_parts) >= 2:
-            return mod_parts[0] == game_parts[0] and mod_parts[1] == game_parts[1]
-
-        return True
+    def create_background_analyzer(self):
+        from yh_mods_manager_sdk import VersionCompatibilityAnalyzer
+        return VersionCompatibilityAnalyzer(
+            version_key=lambda version: tuple(part.strip() for part in version.casefold().split(".", 2)[:2]),
+        )
 
     def _detect_engine_version(self, game_dir_path: str) -> str:
         engine_config = os.path.join(game_dir_path, "engine_config.xml")
@@ -253,14 +237,17 @@ class BannerlordAdapter(GameAdapter):
         enabled_mods = mod_manager.get_enabled_mods()
         disabled_mods = mod_manager.get_disabled_mods()
 
-        root = None
-        if os.path.exists(launcher_data_path):
-            try:
-                tree = ET.parse(launcher_data_path)
-                root = tree.getroot()
-            except ET.ParseError as e:
-                logger.warning(f"Failed to parse existing LauncherData.xml: {e}")
-                root = None
+        target = Path(os.path.abspath(launcher_data_path))
+        try:
+            if target.is_symlink() or target.resolve() != target:
+                return False, f"Bannerlord config path is redirected: {target}"
+            previous = target.read_bytes() if target.exists() else None
+            root = ET.fromstring(previous) if previous is not None else None
+        except (ET.ParseError, OSError, RuntimeError) as e:
+            return False, f"Failed to read existing LauncherData.xml: {e}"
+        if root is not None:
+            if root.tag != "UserData":
+                return False, f"Unexpected LauncherData.xml root: {root.tag}"
 
         if root is None:
             root = ET.Element("UserData")
@@ -289,16 +276,32 @@ class BannerlordAdapter(GameAdapter):
             dll_check_data = ET.SubElement(root, "DLLCheckData")
             ET.SubElement(dll_check_data, "DLLData")
 
+        temporary = None
         try:
             tree = ET.ElementTree(root)
             ET.indent(tree, space="  ")
-            tree.write(launcher_data_path, encoding="utf-8", xml_declaration=True)
+            with NamedTemporaryFile(dir=target.parent, prefix=".yhmm-", delete=False) as stream:
+                temporary = Path(stream.name)
+                tree.write(stream, encoding="utf-8", xml_declaration=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if target.is_symlink() or target.resolve() != target or (
+                (target.read_bytes() if target.exists() else None) != previous
+            ):
+                return False, f"LauncherData.xml changed while saving: {target}"
+            os.replace(temporary, target)
             return True, ""
         except PermissionError as e:
             logger.error(f"Permission denied: {e}")
             return False, f"Permission denied: {launcher_data_path}: {str(e)}"
-        except OSError as e:
+        except (OSError, RuntimeError) as e:
             return False, f"Failed to write LauncherData.xml: {str(e)}"
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove temporary Bannerlord config %s", temporary, exc_info=True)
 
     @staticmethod
     def _update_mod_datas(root: ET.Element, data_tag: str,
@@ -330,6 +333,21 @@ class BannerlordAdapter(GameAdapter):
             order_elem.text = str(enabled_mods.index(mod) if mod in enabled_mods else -1)
 
     def launch_game_native(self, manager_collection: "ManagerCollectionProtocol") -> Tuple[bool, str]:
+        mod_manager = manager_collection.get_mod_manager()
+        if not mod_manager:
+            return False, "mod_manager not available"
+
+        module_ids = [mod.original_id for mod in mod_manager.get_enabled_mods()]
+        if self.MULTIPLAYER:
+            if "Native" not in module_ids or "Multiplayer" not in module_ids:
+                return False, "Native and Multiplayer must be enabled to launch Bannerlord multiplayer"
+        elif "Native" not in module_ids:
+            return False, "Native must be enabled to launch Bannerlord"
+        if any(not module_id or "*" in module_id for module_id in module_ids):
+            return False, "Invalid Bannerlord module ID in enabled mod order"
+        if len({module_id.casefold() for module_id in module_ids}) != len(module_ids):
+            return False, "Duplicate Bannerlord module ID in enabled mod order"
+
         success, error = self.write_mod_order(manager_collection)
         if not success:
             return False, f"Failed to write mod order: {error}"
@@ -352,7 +370,12 @@ class BannerlordAdapter(GameAdapter):
         if not exe_path:
             return False, "Bannerlord executable not found"
 
-        result = PlatformUtils.launch_executable(exe_path, working_dir=os.path.dirname(exe_path))
+        modules_arg = "_MODULES_*" + "*".join(module_ids) + "*_MODULES_"
+        result = PlatformUtils.launch_executable(
+            exe_path,
+            args=["/multiplayer" if self.MULTIPLAYER else "/singleplayer", modules_arg],
+            working_dir=os.path.dirname(exe_path),
+        )
         return result.success, result.message
 
     def launch_game_steam(self, manager_collection: "ManagerCollectionProtocol") -> Tuple[bool, str]:

@@ -5,6 +5,8 @@ from xml.etree import ElementTree as ET
 
 from yh_mods_manager_sdk import ModParserBase, PluginConfig, GamePaths, ModType, Mod, ModIDUtils, ModIssueStatus
 
+from yh_mods_manager_sdk import ModSource
+
 logger = logging.getLogger(__name__)
 
 
@@ -20,7 +22,7 @@ class KenshiModParser(ModParserBase):
         self.LOCAL_MODS_FOLDER = path_validation.get_required_paths().get("mods", "") if path_validation else ""
 
     def _parse_mod(self, mod_path: str, mod_type: ModType = ModType.LOCAL,
-                   workshop_id: Optional[str] = None) -> Optional[Mod]:
+                   source: Optional[ModSource] = None) -> Optional[Mod]:
         original_id = self._find_mod_file(mod_path)
         if not original_id:
             return None
@@ -36,7 +38,7 @@ class KenshiModParser(ModParserBase):
             mod_name = KenshiModParser._get_xml_value(root, "title", original_id)
             official_tags = KenshiModParser._parse_official_tags(root)
 
-            mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+            mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
 
             mod = Mod(
                 id=mod_id,
@@ -44,7 +46,7 @@ class KenshiModParser(ModParserBase):
                 name=mod_name,
                 path=mod_path,
                 mod_type=mod_type,
-                workshop_id=workshop_id,
+                source=source or ModSource(),
                 official_tags=official_tags,
             )
 
@@ -52,10 +54,10 @@ class KenshiModParser(ModParserBase):
 
         except ET.ParseError as e:
             logger.error(f"XML parse error: {mod_path} - {str(e)}")
-            return KenshiModParser._create_error_mod(mod_path, mod_type, workshop_id, f"XML parse error: {str(e)}")
+            return KenshiModParser._create_error_mod(mod_path, mod_type, source, f"XML parse error: {str(e)}")
         except Exception as e:
             logger.error(f"Parse error: {mod_path} - {str(e)}")
-            return KenshiModParser._create_error_mod(mod_path, mod_type, workshop_id, f"Parse error: {str(e)}")
+            return KenshiModParser._create_error_mod(mod_path, mod_type, source, f"Parse error: {str(e)}")
 
     @staticmethod
     def _find_mod_file(mod_path: str) -> Optional[str]:
@@ -94,16 +96,16 @@ class KenshiModParser(ModParserBase):
 
     @staticmethod
     def _create_error_mod(mod_path: str, mod_type: ModType,
-                          workshop_id: Optional[str], error_msg: str) -> Mod:
+                          source: Optional[ModSource], error_msg: str) -> Mod:
         original_id = os.path.basename(mod_path)
-        mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+        mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
         mod = Mod(
             id=mod_id,
             original_id=original_id,
             name=original_id,
             path=mod_path,
             mod_type=mod_type,
-            workshop_id=workshop_id
+            source=source or ModSource()
         )
         mod.add_issue(ModIssueStatus.INCOMPLETE)
         mod.set_issue_details(ModIssueStatus.INCOMPLETE, [error_msg])

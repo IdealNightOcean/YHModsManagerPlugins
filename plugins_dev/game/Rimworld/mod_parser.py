@@ -5,6 +5,8 @@ from xml.etree import ElementTree as ET
 
 from yh_mods_manager_sdk import ModParserBase, Mod, ModType, ModIDUtils, ModIssueStatus
 
+from yh_mods_manager_sdk import ModSource
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,14 +38,14 @@ class RimWorldModParser(ModParserBase):
             for item in os.listdir(data_path):
                 mod_path = os.path.join(data_path, item)
                 if os.path.isdir(mod_path):
-                    mod = self._parse_mod(mod_path, mod_type=ModType.CORE)
+                    mod = self._parse_mod(mod_path, mod_type=ModType.CORE, source=ModSource("builtin", "game"))
                     if mod:
                         mod.name = item
                         self._add_mod(mods, mod_id_map, mod)
         except PermissionError as e:
             logger.warning(f"Permission denied accessing data directory {data_path}: {e}")
 
-    def _parse_mod(self, mod_path: str, mod_type: ModType = ModType.LOCAL, workshop_id: Optional[str] = None) -> \
+    def _parse_mod(self, mod_path: str, mod_type: ModType = ModType.LOCAL, source: Optional[ModSource] = None) -> \
             Optional[Mod]:
         about_path = os.path.join(mod_path, "About", self.MOD_METADATA_FILE)
 
@@ -66,7 +68,11 @@ class RimWorldModParser(ModParserBase):
             supported_versions = self._parse_supported_versions(root)
 
             mod_type = self._determine_mod_type(original_id, mod_type)
-            mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+            if mod_type in (ModType.CORE, ModType.DLC):
+                source = ModSource("builtin", "game")
+            elif source and source.type == "workshop":
+                mod_type = ModType.WORKSHOP
+            mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
 
             depended_modules = RimWorldModParser._parse_module_list(root, "modDependencies", "packageId")
             load_before = RimWorldModParser._parse_module_list(root, "loadBefore")
@@ -93,7 +99,7 @@ class RimWorldModParser(ModParserBase):
                 authors=authors,
                 path=mod_path,
                 mod_type=mod_type,
-                workshop_id=workshop_id,
+                source=source or ModSource(),
                 preview_image=preview_image,
                 description=description if description else None,
                 depended_modules=depended_modules,
@@ -102,20 +108,14 @@ class RimWorldModParser(ModParserBase):
                 incompatible_modules=incompatible_modules
             )
 
-            if supported_versions and self.game_version:
-                if not self._is_version_compatible(supported_versions):
-                    mod.add_issue(ModIssueStatus.VERSION_MISMATCH)
-                    mod.set_issue_details(ModIssueStatus.VERSION_MISMATCH,
-                                          [self.tr("supported_versions", ', '.join(supported_versions))])
-
             return mod
 
         except ET.ParseError as e:
             logger.error(f"XML parse error: {mod_path} - {str(e)}")
-            return RimWorldModParser._create_error_mod(mod_path, mod_type, workshop_id, f"XML parse error: {str(e)}")
+            return RimWorldModParser._create_error_mod(mod_path, mod_type, source, f"XML parse error: {str(e)}")
         except Exception as e:
             logger.error(f"Parse error: {mod_path} - {str(e)}")
-            return RimWorldModParser._create_error_mod(mod_path, mod_type, workshop_id, f"Parse error: {str(e)}")
+            return RimWorldModParser._create_error_mod(mod_path, mod_type, source, f"Parse error: {str(e)}")
 
     @staticmethod
     def _parse_authors(root: ET.Element) -> List[str]:
@@ -142,8 +142,8 @@ class RimWorldModParser(ModParserBase):
         supported_versions_elem = root.find("./supportedVersions")
         if supported_versions_elem is not None:
             for li in supported_versions_elem.findall("./li"):
-                if li.text:
-                    supported_versions.append(li.text.strip())
+                if li.text and (version := li.text.strip()):
+                    supported_versions.append(version)
         return sorted(supported_versions, key=RimWorldModParser._version_sort_key)
 
     @staticmethod
@@ -162,32 +162,20 @@ class RimWorldModParser(ModParserBase):
 
     @staticmethod
     def _create_error_mod(mod_path: str, mod_type: ModType,
-                          workshop_id: Optional[str], error_msg: str) -> Mod:
+                          source: Optional[ModSource], error_msg: str) -> Mod:
         original_id = os.path.basename(mod_path)
-        mod_id = ModIDUtils.generate_mod_id(original_id, mod_type)
+        mod_id = ModIDUtils.generate_mod_id(original_id, source or ModSource())
         mod = Mod(
             id=mod_id,
             original_id=original_id,
             name=original_id,
             path=mod_path,
             mod_type=mod_type,
-            workshop_id=workshop_id
+            source=source or ModSource()
         )
         mod.add_issue(ModIssueStatus.INCOMPLETE)
         mod.set_issue_details(ModIssueStatus.INCOMPLETE, [error_msg])
         return mod
-
-    def _is_version_compatible(self, supported_versions: List[str]) -> bool:
-        if not supported_versions or not self.game_version:
-            return True
-        game_parts = self.game_version.split('.')
-        game_major_minor = f"{game_parts[0]}.{game_parts[1]}" if len(game_parts) >= 2 else game_parts[0]
-        for mod_version in supported_versions:
-            mod_parts = mod_version.strip().split('.')
-            mod_major_minor = f"{mod_parts[0]}.{mod_parts[1]}" if len(mod_parts) >= 2 else mod_parts[0]
-            if mod_major_minor == game_major_minor:
-                return True
-        return False
 
     @staticmethod
     def _get_xml_value(root: ET.Element, tag_name: str, default: str = "") -> str:

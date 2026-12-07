@@ -1,7 +1,9 @@
 {
   "plugin_id": "Bannerlord.Singleplayer",
-  "plugin_version": "1.1.0",
+  "plugin_version": "2.0.1",
+  "sdk_major": 2,
   "entry_point": "adapter",
+  "source_dir": "../Bannerlord",
   "game_info": {
     "steam_app_id": "261550",
     "game_id": "Bannerlord.Singleplayer",
@@ -26,10 +28,11 @@
     },
     "executable_paths": {
       "windows": [
-        "bin/Win64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher.exe"
+        "bin/Win64_Shipping_Client/Bannerlord.BLSE.Standalone.exe",
+        "bin/Win64_Shipping_Client/Bannerlord.exe"
       ],
       "linux": [
-        "bin/Linux64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher"
+        "bin/Linux64_Shipping_Client/Bannerlord"
       ],
       "macos": []
     },

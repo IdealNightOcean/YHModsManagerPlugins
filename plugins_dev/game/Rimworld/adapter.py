@@ -10,6 +10,8 @@ RimWorld游戏适配器
 import logging
 import os
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional, List, Tuple, Dict, Any
 from xml.sax import make_parser, handler, SAXException
 
@@ -18,7 +20,6 @@ from .mod_parser import RimWorldModParser
 from yh_mods_manager_sdk import (
     Mod,
     ModType,
-    ModIssueStatus,
     GameMetadata,
     ModMetadata,
     GameAdapter,
@@ -147,29 +148,11 @@ class RimWorldAdapter(GameAdapter):
     def on_startup_complete(self, context: Dict[str, Any]) -> None:
         pass
 
-    def static_error_check(self, mods: List[Mod], game_metadata: GameMetadata) -> None:
-        game_version = game_metadata.game_version
-
-        for mod in mods:
-            if mod.supported_versions and game_version:
-                if not self._check_version_compatibility(mod.supported_versions, game_version):
-                    mod.add_issue(ModIssueStatus.VERSION_MISMATCH)
-
-    @staticmethod
-    def _check_version_compatibility(supported_versions: List[str], game_version: str) -> bool:
-        if not supported_versions or not game_version:
-            return True
-
-        game_parts = game_version.split('.')
-        game_major_minor = f"{game_parts[0]}.{game_parts[1]}" if len(game_parts) >= 2 else game_parts[0]
-        for supported in supported_versions:
-            supported_parts = supported.split('.')
-            supported_major_minor = f"{supported_parts[0]}.{supported_parts[1]}" if len(supported_parts) >= 2 else \
-                supported_parts[0]
-            if supported_major_minor == game_major_minor:
-                return True
-
-        return False
+    def create_background_analyzer(self):
+        from yh_mods_manager_sdk import VersionCompatibilityAnalyzer
+        return VersionCompatibilityAnalyzer(
+            version_key=lambda version: tuple(part.strip() for part in version.casefold().split(".", 2)[:2]),
+        )
 
     @staticmethod
     def get_mod_order_file_path(manager_collection: "ManagerCollectionProtocol") -> Optional[str]:
@@ -190,7 +173,7 @@ class RimWorldAdapter(GameAdapter):
     @staticmethod
     def _convert_mod_id_to_official(mod: Mod) -> str:
         original_id_lower = mod.original_id.lower()
-        if mod.mod_type == ModType.WORKSHOP:
+        if mod.source.type == "workshop":
             return f"{original_id_lower}_steam"
         else:
             return original_id_lower
@@ -219,14 +202,42 @@ class RimWorldAdapter(GameAdapter):
         enabled_mods = mod_manager.get_enabled_mods()
         game_version = mod_manager.game_version
 
+        target = Path(os.path.abspath(config_file_path))
+        if target.name.casefold() != "modsconfig.xml":
+            return False, "Expected a RimWorld ModsConfig.xml file"
+        temporary = None
         try:
-            root = ET.Element("ModsConfigData")
+            if target.is_symlink() or target.resolve() != target:
+                return False, f"RimWorld config path is redirected: {target}"
+            previous = target.read_bytes() if target.exists() else None
+            if previous is not None:
+                try:
+                    root = ET.fromstring(previous)
+                except ET.ParseError as e:
+                    return False, f"Failed to read existing ModsConfig.xml: {e}"
+                if root.tag != "ModsConfigData":
+                    return False, f"Unexpected ModsConfig.xml root: {root.tag}"
+            else:
+                root = ET.Element("ModsConfigData")
 
-            version_elem = ET.SubElement(root, "version")
-            version_elem.text = game_version if game_version else "1"
+            version_elem = root.find("version")
+            if version_elem is None:
+                version_elem = ET.SubElement(root, "version")
+            if game_version:
+                version_elem.text = game_version
+            elif not version_elem.text:
+                version_elem.text = "1"
 
-            active_mods_elem = ET.SubElement(root, "activeMods")
-            known_mods_elem = ET.SubElement(root, "knownExpansions")
+            active_mods_elem = root.find("activeMods")
+            if active_mods_elem is None:
+                active_mods_elem = ET.SubElement(root, "activeMods")
+            else:
+                for child in list(active_mods_elem):
+                    active_mods_elem.remove(child)
+            known_mods_elem = root.find("knownExpansions")
+            if known_mods_elem is None:
+                known_mods_elem = ET.SubElement(root, "knownExpansions")
+            known_ids = {li.text.lower() for li in known_mods_elem.findall("li") if li.text}
 
             for mod in enabled_mods:
                 if not mod:
@@ -236,20 +247,40 @@ class RimWorldAdapter(GameAdapter):
                 li = ET.SubElement(active_mods_elem, "li")
                 li.text = official_id
 
-                if mod.mod_type == ModType.CORE or mod.mod_type == ModType.DLC:
+            for mod in mod_manager.get_all_mods():
+                if mod.mod_type in (ModType.CORE, ModType.DLC):
+                    official_id = self._convert_mod_id_to_official(mod)
+                    if official_id in known_ids:
+                        continue
                     li = ET.SubElement(known_mods_elem, "li")
                     li.text = official_id
+                    known_ids.add(official_id)
 
             tree = ET.ElementTree(root)
             ET.indent(tree, space="  ")
-            tree.write(config_file_path, encoding="utf-8", xml_declaration=True)
+            with NamedTemporaryFile(dir=target.parent, prefix=".yhmm-", delete=False) as stream:
+                temporary = Path(stream.name)
+                tree.write(stream, encoding="utf-8", xml_declaration=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if target.is_symlink() or target.resolve() != target or (
+                (target.read_bytes() if target.exists() else None) != previous
+            ):
+                return False, f"ModsConfig.xml changed while saving: {target}"
+            os.replace(temporary, target)
 
             return True, ""
         except PermissionError as e:
             logger.error(f"Permission denied: {e}")
             return False, f"Permission denied: {config_file_path}: {str(e)}"
-        except OSError as e:
+        except (OSError, RuntimeError) as e:
             return False, f"Failed to write ModsConfig.xml: {str(e)}"
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove temporary RimWorld config %s", temporary, exc_info=True)
 
     def get_launch_executable(self, paths: GamePaths) -> Optional[str]:
         for exe_name in self._get_executable_paths():
@@ -339,7 +370,14 @@ class RimWorldAdapter(GameAdapter):
         with open(file_path, 'r', encoding='utf-8') as f:
             parser.parse(f)
 
-        return sax_parser.mod_ids, sax_parser.game_version
+        mod_ids = []
+        seen_ids = set()
+        for mod_id in sax_parser.mod_ids:
+            key = mod_id.casefold()
+            if key not in seen_ids:
+                seen_ids.add(key)
+                mod_ids.append(mod_id)
+        return mod_ids, sax_parser.game_version
 
     @staticmethod
     def _convert_save_mod_ids(original_ids: List[str], manager_collection: "ManagerCollectionProtocol") -> List[str]:

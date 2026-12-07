@@ -9,6 +9,8 @@ Kenshi游戏适配器
 
 import logging
 import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional, List, Tuple, Dict, Any
 
 from .detector import KenshiDetector
@@ -173,23 +175,37 @@ class KenshiAdapter(GameAdapter):
 
         enabled_mods = mod_manager.get_enabled_mods()
 
+        target = Path(os.path.abspath(config_file_path))
+        temporary = None
         try:
-            lines = []
-            for mod in enabled_mods:
-                official_id = f"{mod.original_id}.mod"
-                lines.append(official_id)
-
-            with open(config_file_path, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(lines))
-                if lines:
-                    f.write('\n')
+            if target.is_symlink() or target.resolve() != target:
+                return False, f"Kenshi config path is redirected: {target}"
+            previous = target.read_bytes() if target.exists() else None
+            contents = "".join(f"{mod.original_id}.mod\n" for mod in enabled_mods)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, prefix=".yhmm-",
+                                    delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(contents)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if target.is_symlink() or target.resolve() != target or (
+                (target.read_bytes() if target.exists() else None) != previous
+            ):
+                return False, f"mods.cfg changed while saving: {target}"
+            os.replace(temporary, target)
 
             return True, ""
         except PermissionError as e:
             logger.error(f"Permission denied: {e}")
             return False, f"Permission denied: {config_file_path}: {str(e)}"
-        except OSError as e:
+        except (OSError, RuntimeError) as e:
             return False, f"Failed to write mods.cfg: {str(e)}"
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove temporary Kenshi config %s", temporary, exc_info=True)
 
     def launch_game_native(self, manager_collection: "ManagerCollectionProtocol") -> Tuple[bool, str]:
         success, error = self.write_mod_order(manager_collection)

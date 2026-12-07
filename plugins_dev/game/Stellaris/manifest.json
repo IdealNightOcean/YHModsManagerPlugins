@@ -1,0 +1,35 @@
+{
+  "plugin_id": "Stellaris",
+  "plugin_version": "1.7.5",
+  "sdk_major": 2,
+  "entry_point": "adapter",
+  "game_info": {
+    "steam_app_id": "281990",
+    "game_id": "Stellaris",
+    "default_name": "群星 (Stellaris)",
+    "description": "Stellaris mod and official DLC management",
+    "author": "Paradox Development Studio",
+    "website": "https://www.paradoxinteractive.com/games/stellaris/about"
+  },
+  "path_validation": {
+    "game_folder_names": {
+      "windows": ["Stellaris"],
+      "linux": ["Stellaris"],
+      "macos": ["Stellaris"]
+    },
+    "executable_paths": {
+      "windows": ["stellaris.exe"],
+      "linux": ["stellaris"],
+      "macos": ["stellaris.app/Contents/MacOS/stellaris"]
+    },
+    "version_file": "launcher-settings.json"
+  },
+  "mod_parser": {
+    "local_mods_folder": "mod",
+    "mod_metadata_file": "descriptor.mod"
+  },
+  "default_settings": {
+    "auto_sort": false,
+    "auto_detect_paths": true
+  }
+}
